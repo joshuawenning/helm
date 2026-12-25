@@ -73,7 +73,9 @@ helm.Helm.post(app, "/notes", save);
 helm.Helm.serve(app);
 ```
 
-Path captures are available with `helm.Helm.param(params, "id")`.
+Path captures are available with `helm.Helm.param(params, "id")`. Helm compiles each pattern when the route is registered, then splits the request path once per dispatch.
+
+`serve`, `serve_public`, and `serve_handler` also answer Ship runtime assets under `/__ship/`, including the scoped stylesheet that `Std.Html.Document` links from each page.
 
 ## Views and `html { }`
 
