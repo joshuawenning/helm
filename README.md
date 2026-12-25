@@ -2,7 +2,7 @@
 
 Helm is a tiny web framework native to [Ship](https://ship-lang.dev). It rides Ship's typed HTML, scoped `css {}` blocks, `Http.Reply`, and SQLite `database` declarations instead of inventing a second stack.
 
-## App layout
+## App Layout
 
 Ship workspaces store packages as CAD databases. The beginner layout still maps cleanly:
 
@@ -17,7 +17,7 @@ myapp/
 
 Routes live with the app. Views stay ordinary Ship functions that return `Std.Html.Document`.
 
-## Hello world
+## Hello World
 
 ```ship
 let page = css {
@@ -136,7 +136,7 @@ Helm does not wrap the typed inserts and queries. It only keeps the connection a
 
 ## Examples
 
-| App | What it shows |
+| App | What It Shows |
 | --- | --- |
 | `apps/hello` | Hello world, typed HTML, `css {}`, `public/` |
 | `apps/notes` | SQLite schema, `test_db`, POST redirect |
@@ -159,7 +159,7 @@ HOST=0.0.0.0 PORT=8080 ./dist/hello
 
 `deploy/Dockerfile` and `deploy/helm.service` wrap the same binary for a container or systemd. `HOST` and `PORT` are read by `helm.Helm.serve`.
 
-## Library surface
+## Library Surface
 
 Apps mount the `helm` library and call `helm.Helm.*`.
 
@@ -168,7 +168,7 @@ Apps mount the `helm` library and call `helm.Helm.*`.
 - `logger`, `static`, `router`
 - `param`, `body_text`
 
-## Notes on this Ship nightly
+## Notes on This Ship Nightly
 
 - HTTP handlers return `Std.Http.Reply`.
 - `Http.Server.serve` is the listener.
