@@ -13,13 +13,23 @@
 
     (type Route
       (doc "One method + path pattern bound to a handler.")
-      (record (.method Std.Http.Method) (.path String) (.handler Handler)))
+      (record
+        (.method Std.Http.Method)
+        (.path String)
+        (.segments (Std.Array Segment))
+        (.handler Handler)))
+
+    (type Segment
+      (doc "One compiled route pattern piece: a literal or a :capture.")
+      (variant (Lit String) (Capture String)))
 
     (fn add_route
       (doc "Register a method + path handler on the app.")
       ((self t) (method Std.Http.Method) (path String) (handler Handler)) (returns t)
       (do
-        (Std.Array.Buf.push (.routes self) (Route .method method .path path .handler handler))
+        (Std.Array.Buf.push
+          (.routes self)
+          (Route .method method .path path .segments (compile_pattern path) .handler handler))
         self))
 
     (fn app
@@ -39,6 +49,24 @@
       (doc "Decode a request body as UTF-8 text, or None when the bytes are not text.")
       ((req (at (global) Std.Http.Request))) (returns (Std.Option String))
       (Std.Bytes.to_utf8 (.body req)))
+
+    (fn compile_pattern
+      (doc "Split a route pattern into literal and capture segments.")
+      ((pattern String)) (returns (Std.Array Segment))
+      (do
+        (let parts (path_segments pattern))
+        (let out (Std.Array.Buf.new))
+        (let (mut i) 0)
+        (let n (Std.Array.len parts))
+        (while (< i n)
+          (do
+            (let part (Std.Array.at parts i))
+            (match (Std.String.Slice.strip_prefix part (~prefix ":"))
+              ((Std.Option.Some name)
+                (Std.Array.Buf.push out (Segment.Capture (Std.Clone.clone name))))
+              (Std.Option.None (Std.Array.Buf.push out (Segment.Lit part))))
+            (set i (+ i 1))))
+        (Std.Array.Buf.take out)))
 
     (fn content_type
       (doc "Guess a static file Content-Type from its path.")
@@ -62,20 +90,21 @@
     (fn dispatch
       (doc "Find the first matching route and run it, or return 404.")
       ((self t) (req (at (global) Std.Http.Request))) (returns (at (local) Std.Http.Reply))
-      (dispatch_from self req 0))
+      (dispatch_from self req (path_segments (Std.Http.Request.path req)) 0))
 
     (fn dispatch_from
       (doc "Walk routes from index i until one matches.")
-      ((self t) (req (at (global) Std.Http.Request)) (i Int)) (returns (at (local) Std.Http.Reply))
+      ((self t) (req (at (global) Std.Http.Request)) (actual (Std.Array String)) (i Int))
+      (returns (at (local) Std.Http.Reply))
       (if (>= i (Std.Array.Buf.len (.routes self)))
         (not_found)
         (do
           (let route (Std.Array.Buf.at (.routes self) i))
           (if (== (.method route) (.method req))
-            (match (match_pattern (.path route) (Std.Http.Request.path req))
+            (match (match_segments (.segments route) actual)
               ((Std.Option.Some params) ((.handler route) req params))
-              (Std.Option.None (dispatch_from self req (+ i 1))))
-            (dispatch_from self req (+ i 1))))))
+              (Std.Option.None (dispatch_from self req actual (+ i 1))))
+            (dispatch_from self req actual (+ i 1))))))
 
     (fn get
       (doc "Register a GET route.")
@@ -112,26 +141,28 @@
     (fn match_pattern
       (doc "Match a route pattern against a request path, returning captures on success.")
       ((pattern String) (path String)) (returns (Std.Option Params))
-      (do
-        (let expected (path_segments pattern))
-        (let actual (path_segments path))
-        (if (!= (Std.Array.len expected) (Std.Array.len actual))
-          Std.Option.None
-          (do
-            (let captures (Std.Array.Buf.new))
-            (let (mut i) 0)
-            (let n (Std.Array.len expected))
-            (let (mut ok) true)
-            (while (&& ok (< i n))
-              (do
-                (let want (Std.Array.at expected i))
-                (let got (Std.Array.at actual i))
-                (match (Std.String.Slice.strip_prefix want (~prefix ":"))
-                  ((Std.Option.Some name)
-                    (Std.Array.Buf.push captures (Param .name (Std.Clone.clone name) .value got)))
-                  (Std.Option.None (if (== want got) () (set ok false))))
-                (set i (+ i 1))))
-            (if ok (Std.Option.Some (Std.Array.Buf.take captures)) Std.Option.None)))))
+      (match_segments (compile_pattern pattern) (path_segments path)))
+
+    (fn match_segments
+      (doc "Match compiled route segments against already-split path segments.")
+      ((expected (Std.Array Segment)) (actual (Std.Array String))) (returns (Std.Option Params))
+      (if (!= (Std.Array.len expected) (Std.Array.len actual))
+        Std.Option.None
+        (do
+          (let captures (Std.Array.Buf.new))
+          (let (mut i) 0)
+          (let n (Std.Array.len expected))
+          (let (mut ok) true)
+          (while (&& ok (< i n))
+            (do
+              (let want (Std.Array.at expected i))
+              (let got (Std.Array.at actual i))
+              (match want
+                ((Segment.Lit lit) (if (== lit got) () (set ok false)))
+                ((Segment.Capture name)
+                  (Std.Array.Buf.push captures (Param .name name .value got))))
+              (set i (+ i 1))))
+          (if ok (Std.Option.Some (Std.Array.Buf.take captures)) Std.Option.None))))
 
     (fn not_found
       (doc "Return Helm's plain 404 reply.")
@@ -228,7 +259,10 @@
       (errors (:invalid_utf8 String) (:net.bind String))
       (Std.Http.Server.serve
         (Std.Http.Server.Config.make (~bind (bind_addr)))
-        (fn ((req (at (global) Std.Http.Request))) (handler req []))))
+        (fn ((req (at (global) Std.Http.Request)))
+          (if (Std.Browser.Runtime.is_asset_path (Std.Http.Request.path req))
+            (Std.Http.Reply.fixed (Std.Browser.Runtime.serve_request req))
+            (handler req [])))))
 
     (fn serve_public
       (doc "Serve the app and files from public/.")
@@ -279,6 +313,24 @@
       (doc "Return a text/plain reply with an explicit status.")
       ((status Int) (body String)) (returns (at (local) Std.Http.Reply))
       (Std.Http.Reply.fixed (Std.Http.Response.text status body)))
+
+    (test "Ship runtime asset paths are recognized"
+      (do
+        (#expect (Std.Browser.Runtime.is_asset_path "/__ship/styles.css"))
+        (#expect (Std.Bool.not (Std.Browser.Runtime.is_asset_path "/hello.txt")))))
+
+    (test "compiled segments capture :id and reject a different path"
+      (do
+        (match (match_segments (compile_pattern "/notes/:id") (path_segments "/notes/42"))
+          ((Std.Option.Some params)
+            (do
+              (#expect (== (param params "id") (Std.Option.Some "42")))
+              (#expect (== (Std.Array.len params) 1))))
+          (Std.Option.None (#expect false)))
+        (#expect
+          (Std.Option.is_none
+            (match_segments (compile_pattern "/notes/:id") (path_segments "/notes"))))
+        (#expect (Std.Option.is_some (match_segments (compile_pattern "/") (path_segments "/"))))))
 
     (test "match_pattern captures :id and rejects a different path"
       (do
